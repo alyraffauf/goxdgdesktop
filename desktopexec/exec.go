@@ -41,36 +41,64 @@ func IsMetadataFieldCode(token string) bool {
 }
 
 func HasURLOrFileFieldCode(cmdline string) bool {
-	return strings.Contains(cmdline, "%u") ||
-		strings.Contains(cmdline, "%U") ||
-		strings.Contains(cmdline, "%f") ||
-		strings.Contains(cmdline, "%F")
+	for i := 0; i+1 < len(cmdline); i++ {
+		if cmdline[i] != '%' {
+			continue
+		}
+		switch cmdline[i+1] {
+		case 'u', 'U', 'f', 'F':
+			return true
+		case '%', 'i', 'c', 'k':
+			i++
+		}
+	}
+	return false
 }
 
 func QuoteShellArg(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
-func SubstituteURL(cmdline, rawURL string) string {
-	quotedURL := QuoteShellArg(rawURL)
+// expandFieldCodes expands desktop Exec field codes in a single pass over the
+// template so percent sequences inside the inserted URL are never re-expanded.
+func expandFieldCodes(cmdline, quotedURL string) (string, bool) {
+	var out strings.Builder
+	out.Grow(len(cmdline) + len(quotedURL))
+	substituted := false
 
-	cmdline = strings.ReplaceAll(cmdline, "%u", quotedURL)
-	cmdline = strings.ReplaceAll(cmdline, "%U", quotedURL)
-	cmdline = strings.ReplaceAll(cmdline, "%f", quotedURL)
-	cmdline = strings.ReplaceAll(cmdline, "%F", quotedURL)
-
-	for _, code := range []string{"%i", "%c", "%k"} {
-		cmdline = strings.ReplaceAll(cmdline, code, "")
+	for i := 0; i < len(cmdline); i++ {
+		if cmdline[i] != '%' || i+1 >= len(cmdline) {
+			out.WriteByte(cmdline[i])
+			continue
+		}
+		switch cmdline[i+1] {
+		case '%':
+			out.WriteByte('%')
+			i++
+		case 'u', 'U', 'f', 'F':
+			out.WriteString(quotedURL)
+			substituted = true
+			i++
+		case 'i', 'c', 'k':
+			i++
+		default:
+			out.WriteByte('%')
+		}
 	}
 
-	return cmdline
+	return out.String(), substituted
+}
+
+func SubstituteURL(cmdline, rawURL string) string {
+	expanded, _ := expandFieldCodes(cmdline, QuoteShellArg(rawURL))
+	return expanded
 }
 
 func SubstituteOrAppendURL(cmdline, rawURL string) string {
-	hasFieldCode := HasURLOrFileFieldCode(cmdline)
-	cmdline = SubstituteURL(cmdline, rawURL)
-	if !hasFieldCode && rawURL != "" {
-		cmdline += " " + QuoteShellArg(rawURL)
+	quotedURL := QuoteShellArg(rawURL)
+	expanded, substituted := expandFieldCodes(cmdline, quotedURL)
+	if !substituted && rawURL != "" {
+		expanded += " " + quotedURL
 	}
-	return cmdline
+	return expanded
 }
